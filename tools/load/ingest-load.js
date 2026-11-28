@@ -44,6 +44,7 @@
 //   STRICT_TIMEOUTS, RUN_ID.
 
 import http from 'k6/http';
+import { bearer, initialAuth } from './auth.js';
 import { check, sleep } from 'k6';
 import { Trend, Counter } from 'k6/metrics';
 
@@ -109,30 +110,7 @@ export const options = {
 };
 
 export function setup() {
-  let token = envStr('TOKEN', '');
-  if (!token) {
-    const kcURL = envStr('KC_URL', 'http://localhost:8081').replace(/\/+$/, '');
-    const realm = envStr('KC_REALM', 'asker');
-    const client = envStr('KC_CLIENT', 'asker-web');
-    const user = envStr('KC_USER', 'alice');
-    const pass = envStr('KC_PASS', 'password123');
-    const res = http.post(
-      `${kcURL}/realms/${realm}/protocol/openid-connect/token`,
-      { client_id: client, grant_type: 'password', username: user, password: pass },
-      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
-    );
-    if (res.status !== 200) {
-      throw new Error(
-        `setup: Keycloak password grant failed: HTTP ${res.status}: ${String(res.body).slice(0, 200)}`
-      );
-    }
-    const body = res.json();
-    if (!body || !body.access_token) {
-      throw new Error('setup: no access_token in Keycloak response');
-    }
-    token = body.access_token;
-  }
-  return { token: token };
+  return { auth: initialAuth() };
 }
 
 export default function (data) {
@@ -154,11 +132,12 @@ export default function (data) {
     title: title,
   };
   const up = http.post(`${BASE_URL}/v1/upload`, form, {
-    headers: { Authorization: `Bearer ${data.token}` },
+    headers: { Authorization: bearer(data.auth) },
     tags: { name: 'v1_upload' },
   });
-  const accepted = up.status === 202;
-  check(up, { 'upload accepted (202)': (r) => r.status === 202 });
+  const uploadedID = up.status === 202 ? up.json('doc_id') : '';
+  const accepted = Boolean(uploadedID);
+  check(up, { 'upload accepted with document ID': () => accepted });
   if (!accepted) {
     uploadFailed.add(1);
     return; // nothing to poll for
@@ -174,8 +153,8 @@ export default function (data) {
     // of the cache key), mirroring tools/e2e/m1-e2e.sh wait_hits.
     const lim = 10 + (attempt % 20);
     const res = http.get(
-      `${BASE_URL}/v1/search?q=${encodeURIComponent(token)}&limit=${lim}`,
-      { headers: { Authorization: `Bearer ${data.token}` }, tags: { name: 'v1_search_poll' } }
+      `${BASE_URL}/v1/search?q=${encodeURIComponent(JSON.stringify(token))}&mode=keyword&limit=${lim}`,
+      { headers: { Authorization: bearer(data.auth) }, tags: { name: 'v1_search_poll' } }
     );
     if (res.status === 200) {
       let body = null;
@@ -185,7 +164,7 @@ export default function (data) {
         body = null;
       }
       const hits = body && Array.isArray(body.hits) ? body.hits : [];
-      if (hits.length >= 1) {
+      if (hits.some((hit) => hit.doc_id === uploadedID)) {
         found = true;
         break;
       }

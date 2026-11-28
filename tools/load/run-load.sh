@@ -160,6 +160,22 @@ fetch_token() {
 # or "" if the endpoint/metric is unavailable (the soak then degrades to a
 # warning rather than a false FAIL).
 deadletter_total() {
+  if [ "${COMPOSE_DEADLETTER_TOPIC:-false}" = "true" ]; then
+    # The hosted runner can read the broker directly. High watermarks count
+    # writes from every producer, including workers without published metrics.
+    docker compose -f deploy/compose/docker-compose.yml exec -T redpanda \
+      rpk topic describe docs.deadletter --format json | python3 -c '
+import json, sys
+topic, = json.load(sys.stdin)
+parts = topic["partitions"]
+if not parts or len(parts) != topic["summary"]["partitions"] or any(
+    p.get("error") or p.get("load_error") or p["high_watermark"] < 0 for p in parts
+):
+    sys.exit("could not read all docs.deadletter partition offsets")
+print(sum(p["high_watermark"] for p in parts))
+'
+    return
+  fi
   local body
   body="$(curl -fsS --max-time 15 "$INDEX_WRITER_METRICS" 2>/dev/null)" || {
     echo ""
@@ -279,7 +295,9 @@ fi
 # the gateway derives from the verified token (tenant_id claim, else sub). So we
 # must seed the corpus into THAT exact group, or every query scans an empty group
 # and returns 0 hits — measuring empty-result latency, not real search (M5 review).
-TOKEN="${TOKEN:-}"
+SUITE_TOKEN="${TOKEN:-}"
+TOKEN="$SUITE_TOKEN"
+export KC_URL="$KEYCLOAK_URL" KC_REALM KC_CLIENT KC_USER KC_PASS
 begin "token: OIDC password grant for ${KC_USER}"
 if [ -n "$TOKEN" ]; then
   pass
@@ -349,7 +367,7 @@ if [ "$RUN_QUERY" = "true" ] && [ "$SOAK" != "true" ]; then
     QSUM="$OUTDIR/query-summary.json"
     set +e
     K6_SUMMARY_PATH="$QSUM" \
-    BASE_URL="$BASE_URL" TOKEN="$TOKEN" \
+    BASE_URL="$BASE_URL" TOKEN="$SUITE_TOKEN" \
     RPS_START="$RPS_START" RPS_MAX="$RPS_MAX" RPS_STEP="$RPS_STEP" \
     STAGE_HOLD="$STAGE_HOLD" MODE="$MODE" QUERY_LIMIT="$QUERY_LIMIT" \
     P90_SLO_MS="$P90_SLO_MS" FAIL_RATE_MAX="$FAIL_RATE_MAX" \
@@ -381,7 +399,7 @@ if [ "$RUN_INGEST" = "true" ] && [ "$SOAK" != "true" ]; then
     ISUM="$OUTDIR/ingest-summary.json"
     set +e
     K6_SUMMARY_PATH="$ISUM" \
-    BASE_URL="$BASE_URL" TOKEN="$TOKEN" \
+    BASE_URL="$BASE_URL" TOKEN="$SUITE_TOKEN" \
     INGEST_VUS="$INGEST_VUS" INGEST_DURATION="$INGEST_DURATION" \
     FRESHNESS_SLO_MS="$FRESHNESS_SLO_MS" \
       "$K6" run \
@@ -406,10 +424,10 @@ if [ "$SOAK" = "true" ]; then
 
   # Snapshot the deadletter counter BEFORE the soak (zero-data-loss baseline).
   DL_BEFORE="$(deadletter_total)"
-  begin "soak: read deadletter baseline (asker_pipeline_deadletter_total)"
+  begin "soak: read deadletter baseline"
   if [ -n "$DL_BEFORE" ]; then
     pass
-    note "baseline deadletters=${DL_BEFORE} (from ${INDEX_WRITER_METRICS})"
+    note "baseline deadletters=${DL_BEFORE}"
   else
     # Not a hard fail: in some topologies the index-writer /metrics is not
     # reachable from the runner. Warn loudly; the soak still asserts zero failed.
@@ -424,7 +442,7 @@ if [ "$SOAK" = "true" ]; then
   SOAK_INGEST_PID=""
   if [ -n "$TOKEN" ]; then
     K6_SUMMARY_PATH="$OUTDIR/soak-ingest-summary.json" \
-    BASE_URL="$BASE_URL" TOKEN="$TOKEN" \
+    BASE_URL="$BASE_URL" TOKEN="$SUITE_TOKEN" \
     INGEST_VUS="${SOAK_INGEST_VUS:-2}" INGEST_DURATION="$SOAK_DURATION" \
     FRESHNESS_SLO_MS="$FRESHNESS_SLO_MS" \
       "$K6" run "${REPO_ROOT}/tools/load/ingest-load.js" >"$OUTDIR/soak-ingest.out" 2>&1 &
@@ -439,7 +457,7 @@ if [ "$SOAK" = "true" ]; then
     SSUM="$OUTDIR/soak-summary.json"
     set +e
     K6_SUMMARY_PATH="$SSUM" \
-    BASE_URL="$BASE_URL" TOKEN="$TOKEN" \
+    BASE_URL="$BASE_URL" TOKEN="$SUITE_TOKEN" \
     SOAK=true SOAK_RPS="$SOAK_RPS" SOAK_DURATION="$SOAK_DURATION" \
     MODE="$MODE" QUERY_LIMIT="$QUERY_LIMIT" \
     P90_SLO_MS="$P90_SLO_MS" FAIL_RATE_MAX="${SOAK_FAIL_RATE_MAX:-0.001}" \
@@ -451,8 +469,9 @@ if [ "$SOAK" = "true" ]; then
     k6rc=$?
     set -e
     # Reap the concurrent ingest load (it runs for the same SOAK_DURATION).
+    ingest_rc=0
     if [ -n "$SOAK_INGEST_PID" ]; then
-      wait "$SOAK_INGEST_PID" 2>/dev/null || true
+      wait "$SOAK_INGEST_PID" || ingest_rc=$?
     fi
     # The k6 http_req_failed threshold for the soak uses a tiny positive bound
     # (SOAK_FAIL_RATE_MAX, default 0.001) so a clean run PASSES the k6 gate (a
@@ -477,6 +496,12 @@ print(int(round(reqs*rate)))
       note "0 failed over the soak; P90=${QUERY_P90:-?}ms"
     else
       fail "soak failed-request count=${SOAK_FAILED} (want 0), k6 rc=${k6rc}; see $OUTDIR/soak.out"
+    fi
+    begin "soak: concurrent ingest freshness"
+    if [ "$ingest_rc" = 0 ]; then
+      pass
+    else
+      fail "k6 rc=${ingest_rc}; see $OUTDIR/soak-ingest.out"
     fi
   fi
 

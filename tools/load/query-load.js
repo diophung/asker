@@ -45,6 +45,7 @@
 // k6 docs: https://grafana.com/docs/k6/ (ramping-arrival-rate, thresholds, tags)
 
 import http from 'k6/http';
+import { bearer, initialAuth } from './auth.js';
 import { check } from 'k6';
 import { Trend, Counter } from 'k6/metrics';
 
@@ -144,15 +145,11 @@ function buildStages() {
 
 const stages = buildStages();
 
-// startRate is where the arrival-rate executor begins; for the stepped profile
-// we start at 0 and let the first ramp climb to RPS_START.
-const startRate = SOAK ? Math.max(1, Math.floor(SOAK_RPS / 2)) : 0;
-
 export const options = {
   scenarios: {
     query: {
       executor: 'ramping-arrival-rate',
-      startRate: startRate,
+      startRate: 0,
       timeUnit: '1s',
       preAllocatedVUs: PRE_VUS,
       maxVUs: MAX_VUS,
@@ -208,42 +205,7 @@ function buildThresholds() {
 // --- setup: mint a bearer token ---------------------------------------------
 
 export function setup() {
-  const startMs = Date.now(); // scenario wall-clock start, for per-stage tagging
-  let token = envStr('TOKEN', '');
-  if (token) {
-    return { token: token, startMs: startMs };
-  }
-  // Keycloak dev password grant (mirrors tools/e2e/m1-e2e.sh fetch_token).
-  const kcURL = envStr('KC_URL', 'http://localhost:8081').replace(/\/+$/, '');
-  const realm = envStr('KC_REALM', 'asker');
-  const client = envStr('KC_CLIENT', 'asker-web');
-  const user = envStr('KC_USER', 'alice');
-  const pass = envStr('KC_PASS', 'password123');
-  const res = http.post(
-    `${kcURL}/realms/${realm}/protocol/openid-connect/token`,
-    {
-      client_id: client,
-      grant_type: 'password',
-      username: user,
-      password: pass,
-    },
-    { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
-  );
-  if (res.status !== 200) {
-    throw new Error(
-      `setup: Keycloak password grant failed: HTTP ${res.status}: ${String(res.body).slice(0, 200)}`
-    );
-  }
-  let body;
-  try {
-    body = res.json();
-  } catch (e) {
-    throw new Error(`setup: token response not JSON: ${String(res.body).slice(0, 200)}`);
-  }
-  if (!body.access_token) {
-    throw new Error('setup: no access_token in Keycloak response');
-  }
-  return { token: body.access_token, startMs: startMs };
+  return { auth: initialAuth(), startMs: Date.now() };
 }
 
 // --- the iteration -----------------------------------------------------------
@@ -252,7 +214,10 @@ export default function (data) {
   // Pick a random rare token in [BASE, BASE+COUNT). Each maps to exactly one
   // doc in exactly one tenant in the synthgen corpus.
   const ordinal = RARE_TOKEN_BASE + Math.floor(Math.random() * RARE_TOKEN_COUNT);
-  const q = rareToken(ordinal);
+  const marker = rareToken(ordinal);
+  // Hybrid retrieval can return semantic neighbors. An exact-hit probe asks
+  // for the literal marker across every retrieval arm.
+  const q = CHECK_EXACT_HITS ? JSON.stringify(marker) : marker;
 
   // Tag by the stage's target RPS so the per-stage P90 is readable from the
   // summary. k6 does not expose the live arrival-rate target, so we reconstruct
@@ -266,7 +231,7 @@ export default function (data) {
     `&mode=${encodeURIComponent(MODE)}&limit=${QUERY_LIMIT}`;
 
   const res = http.get(url, {
-    headers: { Authorization: `Bearer ${data.token}` },
+    headers: { Authorization: bearer(data.auth) },
     tags: { name: 'v1_search', rps: rpsTag, mode: MODE },
   });
 

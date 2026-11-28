@@ -73,9 +73,7 @@ jobs:
       # Persisted k6 summaries / synthgen log (run-load.sh's OUTDIR; KEEP_OUTDIR
       # stops it being cleaned so the artifact upload can collect it).
       LOAD_OUT_DIR: ${{ github.workspace }}/loadtest-out
-      # Stack endpoints (compose publishes these to localhost; health ports are
-      # NOT published, so the soak's deadletter scrape degrades to a warning —
-      # the zero-failed-requests assertion is the primary gate).
+      # The load client uses host-published service endpoints.
       GATEWAY_URL: http://localhost:8080
       VESPA_URL: http://localhost:8082
       KEYCLOAK_URL: http://localhost:8081
@@ -88,16 +86,16 @@ jobs:
           cache: true
 
       - name: Install k6
+        uses: grafana/setup-k6-action@v1
+        with:
+          k6-version: '1.6.1'
+
+      - name: Free disk space for the dev stack
         run: |
-          # Official k6 apt repo (pinned key); run-load.sh invokes `k6` from PATH.
-          sudo gpg -k
-          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg \
-            --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
-          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" \
-            | sudo tee /etc/apt/sources.list.d/k6.list
-          sudo apt-get update
-          sudo apt-get install -y k6
-          k6 version
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/.ghcup
+          docker image prune -af
+          df -h /
 
       - name: Prepare output directory
         run: mkdir -p "$LOAD_OUT_DIR"
@@ -126,6 +124,9 @@ jobs:
           OUTDIR: ${{ env.LOAD_OUT_DIR }}
           KEEP_OUTDIR: "1"
           SOAK: "true"
+          # Ramp from cold on the shared CPU runner before holding 20 RPS.
+          RAMP: "2m"
+          COMPOSE_DEADLETTER_TOPIC: "true"
           SEED_CORPUS: "false" # corpus already seeded by the previous step
         run: bash tools/load/run-load.sh
 
