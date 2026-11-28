@@ -279,7 +279,9 @@ fi
 # the gateway derives from the verified token (tenant_id claim, else sub). So we
 # must seed the corpus into THAT exact group, or every query scans an empty group
 # and returns 0 hits — measuring empty-result latency, not real search (M5 review).
-TOKEN="${TOKEN:-}"
+SUITE_TOKEN="${TOKEN:-}"
+TOKEN="$SUITE_TOKEN"
+export KC_URL="$KEYCLOAK_URL" KC_REALM KC_CLIENT KC_USER KC_PASS
 begin "token: OIDC password grant for ${KC_USER}"
 if [ -n "$TOKEN" ]; then
   pass
@@ -349,7 +351,7 @@ if [ "$RUN_QUERY" = "true" ] && [ "$SOAK" != "true" ]; then
     QSUM="$OUTDIR/query-summary.json"
     set +e
     K6_SUMMARY_PATH="$QSUM" \
-    BASE_URL="$BASE_URL" TOKEN="$TOKEN" \
+    BASE_URL="$BASE_URL" TOKEN="$SUITE_TOKEN" \
     RPS_START="$RPS_START" RPS_MAX="$RPS_MAX" RPS_STEP="$RPS_STEP" \
     STAGE_HOLD="$STAGE_HOLD" MODE="$MODE" QUERY_LIMIT="$QUERY_LIMIT" \
     P90_SLO_MS="$P90_SLO_MS" FAIL_RATE_MAX="$FAIL_RATE_MAX" \
@@ -381,7 +383,7 @@ if [ "$RUN_INGEST" = "true" ] && [ "$SOAK" != "true" ]; then
     ISUM="$OUTDIR/ingest-summary.json"
     set +e
     K6_SUMMARY_PATH="$ISUM" \
-    BASE_URL="$BASE_URL" TOKEN="$TOKEN" \
+    BASE_URL="$BASE_URL" TOKEN="$SUITE_TOKEN" \
     INGEST_VUS="$INGEST_VUS" INGEST_DURATION="$INGEST_DURATION" \
     FRESHNESS_SLO_MS="$FRESHNESS_SLO_MS" \
       "$K6" run \
@@ -424,7 +426,7 @@ if [ "$SOAK" = "true" ]; then
   SOAK_INGEST_PID=""
   if [ -n "$TOKEN" ]; then
     K6_SUMMARY_PATH="$OUTDIR/soak-ingest-summary.json" \
-    BASE_URL="$BASE_URL" TOKEN="$TOKEN" \
+    BASE_URL="$BASE_URL" TOKEN="$SUITE_TOKEN" \
     INGEST_VUS="${SOAK_INGEST_VUS:-2}" INGEST_DURATION="$SOAK_DURATION" \
     FRESHNESS_SLO_MS="$FRESHNESS_SLO_MS" \
       "$K6" run "${REPO_ROOT}/tools/load/ingest-load.js" >"$OUTDIR/soak-ingest.out" 2>&1 &
@@ -439,7 +441,7 @@ if [ "$SOAK" = "true" ]; then
     SSUM="$OUTDIR/soak-summary.json"
     set +e
     K6_SUMMARY_PATH="$SSUM" \
-    BASE_URL="$BASE_URL" TOKEN="$TOKEN" \
+    BASE_URL="$BASE_URL" TOKEN="$SUITE_TOKEN" \
     SOAK=true SOAK_RPS="$SOAK_RPS" SOAK_DURATION="$SOAK_DURATION" \
     MODE="$MODE" QUERY_LIMIT="$QUERY_LIMIT" \
     P90_SLO_MS="$P90_SLO_MS" FAIL_RATE_MAX="${SOAK_FAIL_RATE_MAX:-0.001}" \
