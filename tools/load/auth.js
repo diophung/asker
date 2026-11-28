@@ -16,7 +16,7 @@ function passwordGrant() {
   if (!access_token || !(expires_in > 0)) {
     throw new Error('Keycloak returned an incomplete access token response');
   }
-  return { token: access_token, renewAt: Date.now() + expires_in * 900 };
+  return { token: access_token, issuedAt: Date.now(), lifetimeMs: expires_in * 1000 };
 }
 
 export function initialAuth() {
@@ -26,10 +26,19 @@ export function initialAuth() {
 // k6 gives each virtual user its own module state. Renew credentials before
 // expiry, including during long ingest polling loops.
 let current;
+function scheduleRenewal(auth) {
+  // setup() shares the first token across VUs. Give each VU its own
+  // renewal time so password grants do not arrive in a single burst.
+  const renewAt = auth.lifetimeMs
+    ? auth.issuedAt + auth.lifetimeMs * (0.65 + 0.25 * Math.random())
+    : Infinity;
+  return { token: auth.token, renewAt };
+}
+
 export function bearer(initial) {
-  current = current || initial;
-  if (current.renewAt && Date.now() >= current.renewAt) {
-    current = passwordGrant();
+  if (!current) current = scheduleRenewal(initial);
+  if (Date.now() >= current.renewAt) {
+    current = scheduleRenewal(passwordGrant());
   }
   return `Bearer ${current.token}`;
 }

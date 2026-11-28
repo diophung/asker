@@ -101,7 +101,7 @@ jobs:
         run: mkdir -p "$LOAD_OUT_DIR"
 
       - name: Start the dev stack
-        run: make dev-up
+        run: make dev-up COMPOSE='docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-compose.load-ci.yml'
 
       - name: Smoke-check the stack is healthy before loading
         run: make e2e-smoke

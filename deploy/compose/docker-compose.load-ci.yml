@@ -1,0 +1,7 @@
+# Leave CPU time for Vespa and ingest when CLIP encodes concurrent hybrid queries.
+services:
+  clip:
+    cpus: "1"
+    environment:
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
