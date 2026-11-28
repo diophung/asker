@@ -753,7 +753,9 @@ for i in 0 1 2; do
   begin "${user}: rare token '${P0_TOK[i]}' -> exactly 1 doc, title match, <hi> snippet"
   rare_ok=0
   diag=""
-  if search_marker_as "$user" "${P0_TOK[i]}" "limit=50"; then
+  # Marker documents are indexed independently across Kafka partitions.
+  wait_hits "rare-${user}" "$user" "${P0_TOK[i]}" "$mbox" pos "$E2E_DRAIN_TIMEOUT" "${P0_ID[i]}"
+  if [ "$WAIT_OK" = "1" ]; then
     mcount="$(xt marker_count "$mbox")"
     mtitle="$(xt marker_field "$mbox" title)"
     msnip="$(xt marker_field "$mbox" snippet)"
@@ -765,7 +767,7 @@ for i in 0 1 2; do
       diag="marker hits=${mcount} (want 1); message_id=${mid} (want ${P0_ID[i]}); title='${mtitle}' (want '${P0_SUBJ[i]}'); snippet highlight=$([[ "$msnip" == *'<hi>'* ]] && echo yes || echo NO)"
     fi
   else
-    diag="search failed"
+    diag="expected message ${P0_ID[i]} did not become searchable (last hits=$WAIT_LAST)"
   fi
   if [ "$rare_ok" = "1" ]; then
     pass
