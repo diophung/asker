@@ -145,15 +145,11 @@ function buildStages() {
 
 const stages = buildStages();
 
-// startRate is where the arrival-rate executor begins; for the stepped profile
-// we start at 0 and let the first ramp climb to RPS_START.
-const startRate = SOAK ? Math.max(1, Math.floor(SOAK_RPS / 2)) : 0;
-
 export const options = {
   scenarios: {
     query: {
       executor: 'ramping-arrival-rate',
-      startRate: startRate,
+      startRate: 0,
       timeUnit: '1s',
       preAllocatedVUs: PRE_VUS,
       maxVUs: MAX_VUS,

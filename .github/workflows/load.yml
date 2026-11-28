@@ -73,9 +73,7 @@ jobs:
       # Persisted k6 summaries / synthgen log (run-load.sh's OUTDIR; KEEP_OUTDIR
       # stops it being cleaned so the artifact upload can collect it).
       LOAD_OUT_DIR: ${{ github.workspace }}/loadtest-out
-      # Stack endpoints (compose publishes these to localhost; health ports are
-      # NOT published, so the soak's deadletter scrape degrades to a warning —
-      # the zero-failed-requests assertion is the primary gate).
+      # The load client uses host-published service endpoints.
       GATEWAY_URL: http://localhost:8080
       VESPA_URL: http://localhost:8082
       KEYCLOAK_URL: http://localhost:8081
@@ -126,6 +124,9 @@ jobs:
           OUTDIR: ${{ env.LOAD_OUT_DIR }}
           KEEP_OUTDIR: "1"
           SOAK: "true"
+          # Ramp from cold on the shared CPU runner before holding 20 RPS.
+          RAMP: "2m"
+          COMPOSE_DEADLETTER_TOPIC: "true"
           SEED_CORPUS: "false" # corpus already seeded by the previous step
         run: bash tools/load/run-load.sh
 

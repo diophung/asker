@@ -153,7 +153,7 @@ export default function (data) {
     // of the cache key), mirroring tools/e2e/m1-e2e.sh wait_hits.
     const lim = 10 + (attempt % 20);
     const res = http.get(
-      `${BASE_URL}/v1/search?q=${encodeURIComponent(JSON.stringify(token))}&limit=${lim}`,
+      `${BASE_URL}/v1/search?q=${encodeURIComponent(JSON.stringify(token))}&mode=keyword&limit=${lim}`,
       { headers: { Authorization: bearer(data.auth) }, tags: { name: 'v1_search_poll' } }
     );
     if (res.status === 200) {

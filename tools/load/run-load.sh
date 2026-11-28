@@ -160,6 +160,22 @@ fetch_token() {
 # or "" if the endpoint/metric is unavailable (the soak then degrades to a
 # warning rather than a false FAIL).
 deadletter_total() {
+  if [ "${COMPOSE_DEADLETTER_TOPIC:-false}" = "true" ]; then
+    # The hosted runner can read the broker directly. High watermarks count
+    # writes from every producer, including workers without published metrics.
+    docker compose -f deploy/compose/docker-compose.yml exec -T redpanda \
+      rpk topic describe docs.deadletter --format json | python3 -c '
+import json, sys
+topic, = json.load(sys.stdin)
+parts = topic["partitions"]
+if not parts or len(parts) != topic["summary"]["partitions"] or any(
+    p.get("error") or p.get("load_error") or p["high_watermark"] < 0 for p in parts
+):
+    sys.exit("could not read all docs.deadletter partition offsets")
+print(sum(p["high_watermark"] for p in parts))
+'
+    return
+  fi
   local body
   body="$(curl -fsS --max-time 15 "$INDEX_WRITER_METRICS" 2>/dev/null)" || {
     echo ""
@@ -408,10 +424,10 @@ if [ "$SOAK" = "true" ]; then
 
   # Snapshot the deadletter counter BEFORE the soak (zero-data-loss baseline).
   DL_BEFORE="$(deadletter_total)"
-  begin "soak: read deadletter baseline (asker_pipeline_deadletter_total)"
+  begin "soak: read deadletter baseline"
   if [ -n "$DL_BEFORE" ]; then
     pass
-    note "baseline deadletters=${DL_BEFORE} (from ${INDEX_WRITER_METRICS})"
+    note "baseline deadletters=${DL_BEFORE}"
   else
     # Not a hard fail: in some topologies the index-writer /metrics is not
     # reachable from the runner. Warn loudly; the soak still asserts zero failed.
