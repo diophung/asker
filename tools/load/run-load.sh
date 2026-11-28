@@ -453,8 +453,9 @@ if [ "$SOAK" = "true" ]; then
     k6rc=$?
     set -e
     # Reap the concurrent ingest load (it runs for the same SOAK_DURATION).
+    ingest_rc=0
     if [ -n "$SOAK_INGEST_PID" ]; then
-      wait "$SOAK_INGEST_PID" 2>/dev/null || true
+      wait "$SOAK_INGEST_PID" || ingest_rc=$?
     fi
     # The k6 http_req_failed threshold for the soak uses a tiny positive bound
     # (SOAK_FAIL_RATE_MAX, default 0.001) so a clean run PASSES the k6 gate (a
@@ -479,6 +480,12 @@ print(int(round(reqs*rate)))
       note "0 failed over the soak; P90=${QUERY_P90:-?}ms"
     else
       fail "soak failed-request count=${SOAK_FAILED} (want 0), k6 rc=${k6rc}; see $OUTDIR/soak.out"
+    fi
+    begin "soak: concurrent ingest freshness"
+    if [ "$ingest_rc" = 0 ]; then
+      pass
+    else
+      fail "k6 rc=${ingest_rc}; see $OUTDIR/soak-ingest.out"
     fi
   fi
 

@@ -218,7 +218,10 @@ export default function (data) {
   // Pick a random rare token in [BASE, BASE+COUNT). Each maps to exactly one
   // doc in exactly one tenant in the synthgen corpus.
   const ordinal = RARE_TOKEN_BASE + Math.floor(Math.random() * RARE_TOKEN_COUNT);
-  const q = rareToken(ordinal);
+  const marker = rareToken(ordinal);
+  // Hybrid retrieval can return semantic neighbors. An exact-hit probe asks
+  // for the literal marker across every retrieval arm.
+  const q = CHECK_EXACT_HITS ? JSON.stringify(marker) : marker;
 
   // Tag by the stage's target RPS so the per-stage P90 is readable from the
   // summary. k6 does not expose the live arrival-rate target, so we reconstruct

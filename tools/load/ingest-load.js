@@ -135,8 +135,9 @@ export default function (data) {
     headers: { Authorization: bearer(data.auth) },
     tags: { name: 'v1_upload' },
   });
-  const accepted = up.status === 202;
-  check(up, { 'upload accepted (202)': (r) => r.status === 202 });
+  const uploadedID = up.status === 202 ? up.json('doc_id') : '';
+  const accepted = Boolean(uploadedID);
+  check(up, { 'upload accepted with document ID': () => accepted });
   if (!accepted) {
     uploadFailed.add(1);
     return; // nothing to poll for
@@ -152,7 +153,7 @@ export default function (data) {
     // of the cache key), mirroring tools/e2e/m1-e2e.sh wait_hits.
     const lim = 10 + (attempt % 20);
     const res = http.get(
-      `${BASE_URL}/v1/search?q=${encodeURIComponent(token)}&limit=${lim}`,
+      `${BASE_URL}/v1/search?q=${encodeURIComponent(JSON.stringify(token))}&limit=${lim}`,
       { headers: { Authorization: bearer(data.auth) }, tags: { name: 'v1_search_poll' } }
     );
     if (res.status === 200) {
@@ -163,7 +164,7 @@ export default function (data) {
         body = null;
       }
       const hits = body && Array.isArray(body.hits) ? body.hits : [];
-      if (hits.length >= 1) {
+      if (hits.some((hit) => hit.doc_id === uploadedID)) {
         found = true;
         break;
       }
