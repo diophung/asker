@@ -112,6 +112,12 @@ class DependencySecurity(unittest.TestCase):
         for value in values:
             self.assertGreaterEqual(version(value), version("13.0.0"))
 
+    def test_local_inference_encoder(self):
+        local = pins("services/local-inference/requirements.txt", "sentence-transformers")
+        self.assertEqual(len(local), 1)
+        self.assertGreaterEqual(version(local[0]), (5, 6, 0))
+        self.assertEqual(local, pins("services/reranker/requirements.txt", "sentence-transformers"))
+
 
 if __name__ == "__main__":
     unittest.main()
