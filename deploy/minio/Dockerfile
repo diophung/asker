@@ -3,7 +3,7 @@
 # instead, including mc for the GDPR harness's S3 object assertions.
 # https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z
 # https://github.com/minio/mc/releases/tag/RELEASE.2025-08-13T08-35-41Z
-FROM --platform=$BUILDPLATFORM golang:1.26.8-alpine@sha256:8ac98ca534ac3f51e1f420a1dd2c15e74c75cfa0f23f3ad27eb5d7236c349a0c AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS builder
 ARG TARGETOS
 ARG TARGETARCH
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOMAXPROCS=2

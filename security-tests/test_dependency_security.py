@@ -29,6 +29,41 @@ def pins(path, package):
 
 
 class DependencySecurity(unittest.TestCase):
+    def test_go_standard_library(self):
+        # net/http and mime/multipart (GO-2026-7037, 7039, 7049, 7051, 7052).
+        mod = (ROOT / "go.mod").read_text()
+        releases = re.findall(r"^go (\S+)$", mod, re.MULTILINE)
+        self.assertEqual(len(releases), 1)
+        self.assertGreaterEqual(version(releases[0]), version("1.26.12"))
+
+    def test_go_network_modules(self):
+        # Test the module versions used by Go and require distribution checksums.
+        mod = (ROOT / "go.mod").read_text()
+        sums = (ROOT / "go.sum").read_text().splitlines()
+        for name, minimum in {"net": "0.64.0", "crypto": "0.60.0", "sys": "0.50.0",
+                              "text": "0.44.0", "sync": "0.25.0"}.items():
+            with self.subTest(module=name):
+                package = "golang.org/x/" + name
+                releases = re.findall(rf"^\s*{re.escape(package)} v(\S+)", mod, re.MULTILINE)
+                self.assertEqual(len(releases), 1)
+                self.assertGreaterEqual(version(releases[0]), version(minimum))
+                for suffix in ("", "/go.mod"):
+                    prefix = f"{package} v{releases[0]}{suffix} h1:"
+                    self.assertEqual(sum(line.startswith(prefix) for line in sums), 1)
+
+    def test_go_build_images(self):
+        paths = ["deploy/minio", "tools/fake-oauth", "tools/fake-gmail",
+                 "services/connector-hub", "services/control-plane", "services/gateway",
+                 "services/index-writer", "services/ingest", "services/query"]
+        for path in paths:
+            with self.subTest(builder=path):
+                recipe = (ROOT / path / "Dockerfile").read_text()
+                tags = re.findall(
+                    r"^FROM (?:--platform=\S+ )?golang:(\d+\.\d+\.\d+)"
+                    r"(?:-alpine)?@sha256:[0-9a-f]{64}\s", recipe, re.MULTILINE)
+                self.assertEqual(len(tags), 1)
+                self.assertGreaterEqual(version(tags[0]), version("1.26.12"))
+
     def test_cross_spawn(self):
         values = locked("web/package-lock.json", "cross-spawn")
         self.assertTrue(values, "Missing cross-spawn")
